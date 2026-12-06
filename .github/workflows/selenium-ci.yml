@@ -1,0 +1,90 @@
+
+name: LearnMore.lk Selenium CI
+
+on:
+  push:
+    branches:
+      - feature/yasiru-qa-automation
+
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  selenium-tests:
+    name: Run Selenium Login Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: learnmore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d learnmore_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    defaults:
+      run:
+        working-directory: learnmore-lk
+
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/learnmore_test?schema=public
+      AUTH_SECRET: github-actions-test-secret-123456789
+      NEXT_TELEMETRY_DISABLED: 1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: learnmore-lk/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+
+      - name: Create test database tables
+        run: npx prisma db push
+
+      - name: Seed test database
+        run: npm run db:seed
+
+      - name: Start LearnMore.lk application
+        run: |
+          nohup npm run dev > /tmp/learnmore-app.log 2>&1 &
+
+      - name: Wait for application to start
+        run: |
+          for attempt in {1..60}; do
+            if curl -fsS http://localhost:3000/login > /dev/null; then
+              echo "Application is ready."
+              exit 0
+            fi
+
+            echo "Waiting for application..."
+            sleep 2
+          done
+
+          echo "Application failed to start."
+          cat /tmp/learnmore-app.log
+          exit 1
+
+      - name: Run Selenium tests
+        run: npm run test:bdd
